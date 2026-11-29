@@ -1,0 +1,21 @@
+{
+  "name": "discord-notes",
+  "version": "0.1.0",
+  "description": "A personal journal that lives in Discord.",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/index.js",
+    "dev": "node --watch --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/index.js",
+    "deploy-commands": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/deploy-commands.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "discord.js": "^14.28.1"
+  }
+}
