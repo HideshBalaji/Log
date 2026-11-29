@@ -3,24 +3,25 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { ButtonInteraction, ModalSubmitInteraction } from 'discord.js';
 import { beforeEach, test } from 'node:test';
-import { handleButton, handleModal } from '../src/components.js';
-import { Journal } from '../src/journal.js';
-import { PROMPTS, randomPrompt } from '../src/prompts.js';
-import { recapRange, summarize } from '../src/recap.js';
-import { dueRecaps } from '../src/reminders.js';
-import { localDay, weekday } from '../src/time.js';
+import { handleButton, handleModal } from '../src/components.ts';
+import { Journal, type NewEntry } from '../src/journal.ts';
+import { PROMPTS, randomPrompt } from '../src/prompts.ts';
+import { recapRange, summarize } from '../src/recap.ts';
+import { dueRecaps } from '../src/reminders.ts';
+import { localDay, weekday } from '../src/time.ts';
 
-let journal;
+let journal: Journal;
 beforeEach(() => {
   journal = new Journal(':memory:', { defaultTimeZone: 'UTC' });
 });
 
-const add = (content, day, extra = {}) => journal.addEntry({ userId: 'me', content, day, ...extra });
+const add = (content: string, day: string, extra: Partial<NewEntry> = {}) => journal.addEntry({ userId: 'me', content, day, ...extra });
 
 test('entries saved from messages can be found and removed by message id', () => {
   const entry = add('from a DM', '2026-11-29', { messageId: '111', source: 'dm' });
-  assert.equal(journal.entryByMessage('111').id, entry.id);
+  assert.equal(journal.entryByMessage('111')?.id, entry.id);
   assert.equal(journal.entryByMessage('999'), null);
   assert.equal(journal.deleteByMessage('111'), true);
   assert.equal(journal.getEntry('me', entry.id), null);
@@ -45,7 +46,7 @@ test('older databases are upgraded in place without losing entries', () => {
     assert.equal(upgraded.entriesForDay('me', '2026-11-28')[0].content, 'kept');
     assert.equal(upgraded.getUser('me').weekly_recap, 0);
     upgraded.addEntry({ userId: 'me', content: 'new', day: '2026-11-29', messageId: '42' });
-    assert.equal(upgraded.entryByMessage('42').content, 'new');
+    assert.equal(upgraded.entryByMessage('42')?.content, 'new');
     upgraded.close();
     new Journal(path).close(); // running the upgrade twice is harmless
   } finally {
@@ -62,7 +63,7 @@ test('entriesBetween is inclusive and randomEntry skips today', () => {
   const fresh = new Journal(':memory:');
   fresh.addEntry({ userId: 'me', content: 'today only', day: '2026-11-29' });
   assert.equal(fresh.randomEntry('me', '2026-11-29'), null);
-  assert.equal(journal.randomEntry('me', '2026-11-29').day < '2026-11-29', true);
+  assert.ok(['2026-11-22', '2026-11-23'].includes(journal.randomEntry('me', '2026-11-29')?.day ?? ''));
 });
 
 test('summarize totals a stretch of entries', () => {
@@ -77,7 +78,7 @@ test('summarize totals a stretch of entries', () => {
   assert.equal(s.words, 11);
   assert.deepEqual(s.moods, [['good', 2], ['low', 1]]);
   assert.deepEqual(s.topTags, [['run', 2], ['work', 1]]);
-  assert.equal(s.highlight.content, 'the longest entry of the week #run #work');
+  assert.equal(s.highlight?.content, 'the longest entry of the week #run #work');
   assert.deepEqual(recapRange('2026-11-29', 7), { from: '2026-11-23', to: '2026-11-29' });
 });
 
@@ -105,17 +106,22 @@ test('prompts fit in a Discord placeholder and "another" always changes', () => 
 
 // ---- buttons and pop-ups, with a stand-in for Discord's interaction object ----
 
-function fakeInteraction(customId, fields = {}) {
-  const calls = [];
-  return {
+// What the handler asked Discord to do. Payloads stay loosely typed so tests can poke at them.
+type Call = [kind: 'update' | 'reply' | 'showModal', payload: any];
+type Recorded = { calls: Call[] };
+
+function fakeInteraction<T = ButtonInteraction>(customId: string, fields: Record<string, string> = {}): T & Recorded {
+  const calls: Call[] = [];
+  const fake = {
     calls,
     customId,
     user: { id: 'me' },
-    fields: { getTextInputValue: (name) => fields[name] },
-    update: async (payload) => calls.push(['update', payload]),
-    reply: async (payload) => calls.push(['reply', payload]),
-    showModal: async (modal) => calls.push(['showModal', modal.toJSON()]),
+    fields: { getTextInputValue: (name: string) => fields[name] },
+    update: async (payload: unknown) => calls.push(['update', payload]),
+    reply: async (payload: unknown) => calls.push(['reply', payload]),
+    showModal: async (modal: { toJSON(): unknown }) => calls.push(['showModal', modal.toJSON()]),
   };
+  return fake as unknown as T & Recorded;
 }
 
 const today = () => localDay(new Date(), 'UTC');
@@ -157,7 +163,7 @@ test('answering a prompt opens a pop-up, and submitting it saves the answer with
   assert.equal(open.calls[0][0], 'showModal');
   assert.equal(open.calls[0][1].custom_id, 'write:prompt:4');
 
-  const submit = fakeInteraction('write:prompt:4', { text: '  my family\nand coffee  ' });
+  const submit = fakeInteraction<ModalSubmitInteraction>('write:prompt:4', { text: '  my family\nand coffee  ' });
   await handleModal(submit, { journal });
   const [saved] = journal.entriesForDay('me', today());
   assert.equal(saved.content, `> ${PROMPTS[4]}\n\nmy family\nand coffee`);
@@ -167,6 +173,6 @@ test('answering a prompt opens a pop-up, and submitting it saves the answer with
 });
 
 test('/write pop-up entries keep their line breaks', async () => {
-  await handleModal(fakeInteraction('write', { text: 'line one\nline two' }), { journal });
+  await handleModal(fakeInteraction<ModalSubmitInteraction>('write', { text: 'line one\nline two' }), { journal });
   assert.equal(journal.entriesForDay('me', today())[0].content, 'line one\nline two');
 });

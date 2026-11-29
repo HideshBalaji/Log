@@ -1,6 +1,6 @@
 // Registers the slash commands with Discord. Run it once, and again whenever commands change.
 import { REST, Routes } from 'discord.js';
-import { commandData } from '../src/commands.js';
+import { commandData } from '../src/commands.ts';
 
 const { DISCORD_TOKEN, DISCORD_CLIENT_ID, GUILD_ID } = process.env;
 if (!DISCORD_TOKEN || !DISCORD_CLIENT_ID) {
@@ -14,7 +14,7 @@ const route = GUILD_ID
   : Routes.applicationCommands(DISCORD_CLIENT_ID);
 
 try {
-  const result = await rest.put(route, { body: commandData });
+  const result = (await rest.put(route, { body: commandData })) as unknown[];
   console.log(
     GUILD_ID
       ? `Registered ${result.length} commands in server ${GUILD_ID}. They're available now.`

@@ -2,32 +2,28 @@ import {
   ActionRowBuilder,
   ApplicationIntegrationType,
   AttachmentBuilder,
+  type AutocompleteInteraction,
   ButtonBuilder,
   ButtonStyle,
+  type ChatInputCommandInteraction,
   EmbedBuilder,
   InteractionContextType,
   MessageFlags,
+  type RESTPostAPIChatInputApplicationCommandsJSONBody,
   SlashCommandBuilder,
 } from 'discord.js';
-import {
-  MAX_ENTRY_LENGTH,
-  dayView,
-  promptView,
-  randomView,
-  savedReply,
-  writeModal,
-} from './components.js';
-import { COLOR, MOODS, entriesEmbed, formatEntry, toMarkdown } from './format.js';
-import { normalizeTag } from './journal.js';
-import { randomPrompt } from './prompts.js';
-import { recapEmbed } from './recap.js';
-import { allTimeZones, formatDay, isValidTimeZone, localTime, parseClock, parseDayInput } from './time.js';
-import { who } from './userContext.js';
-
-const EPHEMERAL = MessageFlags.Ephemeral;
+import { MAX_ENTRY_LENGTH, dayView, promptView, randomView, savedReply, writeModal } from './components.ts';
+import { COLOR, MOODS, entriesEmbed, formatEntry, isMood, moodEmoji, toMarkdown } from './format.ts';
+import { normalizeTag } from './journal.ts';
+import { randomPrompt } from './prompts.ts';
+import { recapEmbed } from './recap.ts';
+import { DEFAULT_RECAP_TIME } from './reminders.ts';
+import { allTimeZones, formatDay, isValidTimeZone, localTime, parseClock, parseDayInput } from './time.ts';
+import type { Context } from './types.ts';
+import { who } from './userContext.ts';
 
 // Every command works in servers, in the bot's DMs, and (when user-installed) anywhere you are.
-function command(name, description) {
+function command(name: string, description: string): SlashCommandBuilder {
   return new SlashCommandBuilder()
     .setName(name)
     .setDescription(description)
@@ -39,15 +35,19 @@ const moodChoices = Object.entries(MOODS).map(([value, emoji]) => ({ name: `${em
 
 const definitions = [
   command('jot', 'Write a quick journal entry')
-    .addStringOption((o) => o.setName('text').setDescription('What happened? Use #tags to group entries').setRequired(true).setMaxLength(MAX_ENTRY_LENGTH))
+    .addStringOption((o) =>
+      o.setName('text').setDescription('What happened? Use #tags to group entries').setRequired(true).setMaxLength(MAX_ENTRY_LENGTH),
+    )
     .addStringOption((o) => o.setName('mood').setDescription('How are you feeling?').addChoices(...moodChoices))
     .addStringOption((o) => o.setName('date').setDescription('Backdate it: yesterday, -2, or YYYY-MM-DD')),
   command('write', 'Write a longer entry in a pop-up, line breaks and all'),
   command('prompt', 'Get a question to write about'),
-  command('day', 'Read the entries for a day')
-    .addStringOption((o) => o.setName('date').setDescription('today (default), yesterday, -2, or YYYY-MM-DD')),
-  command('recent', 'Show your latest entries')
-    .addIntegerOption((o) => o.setName('count').setDescription('How many (default 10)').setMinValue(1).setMaxValue(25)),
+  command('day', 'Read the entries for a day').addStringOption((o) =>
+    o.setName('date').setDescription('today (default), yesterday, -2, or YYYY-MM-DD'),
+  ),
+  command('recent', 'Show your latest entries').addIntegerOption((o) =>
+    o.setName('count').setDescription('How many (default 10)').setMinValue(1).setMaxValue(25),
+  ),
   command('random', 'Resurface a random past entry'),
   command('search', 'Search your journal by text or tag')
     .addStringOption((o) => o.setName('text').setDescription('Words to look for'))
@@ -56,45 +56,56 @@ const definitions = [
   command('stats', 'Streaks, totals and moods'),
   command('recap', 'A summary of your week or month')
     .addIntegerOption((o) =>
-      o.setName('period').setDescription('How far back (default: week)').addChoices({ name: 'week', value: 7 }, { name: 'month', value: 30 }),
+      o
+        .setName('period')
+        .setDescription('How far back (default: week)')
+        .addChoices({ name: 'week', value: 7 }, { name: 'month', value: 30 }),
     )
     .addBooleanOption((o) => o.setName('weekly-dm').setDescription('Also DM me a recap every Sunday evening')),
   command('onthisday', 'What you wrote on this date in earlier years'),
   command('edit', 'Rewrite an entry')
     .addIntegerOption((o) => o.setName('id').setDescription('Entry number, like 12 for #12').setRequired(true).setMinValue(1))
     .addStringOption((o) => o.setName('text').setDescription('The new text').setRequired(true).setMaxLength(MAX_ENTRY_LENGTH)),
-  command('delete', 'Delete an entry')
-    .addIntegerOption((o) => o.setName('id').setDescription('Entry number, like 12 for #12').setRequired(true).setMinValue(1)),
+  command('delete', 'Delete an entry').addIntegerOption((o) =>
+    o.setName('id').setDescription('Entry number, like 12 for #12').setRequired(true).setMinValue(1),
+  ),
   command('export', 'Download your whole journal as a Markdown file'),
-  command('timezone', 'See or set your timezone')
-    .addStringOption((o) => o.setName('zone').setDescription('For example Europe/London').setAutocomplete(true)),
-  command('reminder', 'Get a DM on days you have not written yet')
-    .addStringOption((o) => o.setName('time').setDescription('Like 21:30 or 9pm, or "off"')),
+  command('timezone', 'See or set your timezone').addStringOption((o) =>
+    o.setName('zone').setDescription('For example Europe/London').setAutocomplete(true),
+  ),
+  command('reminder', 'Get a DM on days you have not written yet').addStringOption((o) =>
+    o.setName('time').setDescription('Like 21:30 or 9pm, or "off"'),
+  ),
   command('help', 'How to use this journal'),
 ];
 
-export const commandData = definitions.map((d) => d.toJSON());
+export const commandData: RESTPostAPIChatInputApplicationCommandsJSONBody[] = definitions.map((d) => d.toJSON());
 
-function reply(interaction, content) {
-  return interaction.reply({ content, flags: EPHEMERAL });
+type CommandHandler = (interaction: ChatInputCommandInteraction, ctx: Context) => Promise<unknown>;
+type AutocompleteHandler = (interaction: AutocompleteInteraction, ctx: Context) => Promise<unknown>;
+
+function reply(interaction: ChatInputCommandInteraction, content: string) {
+  return interaction.reply({ content, flags: MessageFlags.Ephemeral });
 }
 
-const BAD_DATE = (input) => `I couldn't read "${input}" as a date. Try yesterday, -2, or 2026-11-28.`;
+const badDate = (input: string | null) => `I couldn't read "${input}" as a date. Try yesterday, -2, or 2026-11-28.`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // ---- handlers --------------------------------------------------------------
 
-const handlers = {
+const handlers: Record<string, CommandHandler> = {
   async jot(interaction, { journal }) {
     const { userId, today } = who(interaction, journal);
     const content = interaction.options.getString('text', true).trim();
-    const mood = interaction.options.getString('mood');
+    const moodInput = interaction.options.getString('mood');
     const dateInput = interaction.options.getString('date');
     if (!content) return reply(interaction, 'That entry is empty.');
 
     const day = dateInput ? parseDayInput(dateInput, today) : today;
-    if (!day) return reply(interaction, BAD_DATE(dateInput));
+    if (!day) return reply(interaction, badDate(dateInput));
     if (day > today) return reply(interaction, "You can't journal the future (yet).");
 
+    const mood = isMood(moodInput) ? moodInput : null;
     const entry = journal.addEntry({ userId, content, day, mood, source: 'command' });
     return interaction.reply(savedReply(journal, entry, today));
   },
@@ -104,38 +115,46 @@ const handlers = {
   },
 
   async prompt(interaction) {
-    return interaction.reply({ ...promptView(randomPrompt()), flags: EPHEMERAL });
+    return interaction.reply({ ...promptView(randomPrompt()), flags: MessageFlags.Ephemeral });
   },
 
   async day(interaction, { journal }) {
     const { userId, today, timeZone } = who(interaction, journal);
     const input = interaction.options.getString('date');
     const day = parseDayInput(input, today);
-    if (!day) return reply(interaction, BAD_DATE(input));
-    return interaction.reply({ ...dayView(journal, userId, day > today ? today : day, today, timeZone), flags: EPHEMERAL });
+    if (!day) return reply(interaction, badDate(input));
+    return interaction.reply({
+      ...dayView(journal, userId, day > today ? today : day, today, timeZone),
+      flags: MessageFlags.Ephemeral,
+    });
   },
 
   async recent(interaction, { journal }) {
     const { userId, timeZone } = who(interaction, journal);
     const count = interaction.options.getInteger('count') ?? 10;
-    const entries = journal.recent(userId, count);
-    const embed = entriesEmbed({ title: 'Recent entries', entries, timeZone, showDay: true, empty: 'No entries yet.' });
-    return interaction.reply({ embeds: [embed], flags: EPHEMERAL });
+    const embed = entriesEmbed({
+      title: 'Recent entries',
+      entries: journal.recent(userId, count),
+      timeZone,
+      showDay: true,
+      empty: 'No entries yet.',
+    });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
 
   async random(interaction, { journal }) {
     const { userId, today, timeZone } = who(interaction, journal);
-    return interaction.reply({ ...randomView(journal, userId, today, timeZone), flags: EPHEMERAL });
+    return interaction.reply({ ...randomView(journal, userId, today, timeZone), flags: MessageFlags.Ephemeral });
   },
 
   async search(interaction, { journal }) {
     const { userId, timeZone } = who(interaction, journal);
-    const text = interaction.options.getString('text') ?? '';
+    const text = (interaction.options.getString('text') ?? '').trim();
     const tag = normalizeTag(interaction.options.getString('tag'));
-    if (!text.trim() && !tag) return reply(interaction, 'Give me some text, a tag, or both.');
+    if (!text && !tag) return reply(interaction, 'Give me some text, a tag, or both.');
 
     const { entries, total } = journal.search(userId, { query: text, tag });
-    const label = [text.trim() && `"${text.trim()}"`, tag && `#${tag}`].filter(Boolean).join(' in ');
+    const label = [text && `"${text}"`, tag && `#${tag}`].filter(Boolean).join(' in ');
     const embed = entriesEmbed({
       title: `Search: ${label}`,
       entries,
@@ -145,7 +164,7 @@ const handlers = {
       hidden: total - entries.length,
       footer: `${total} match${total === 1 ? '' : 'es'}`,
     });
-    return interaction.reply({ embeds: [embed], flags: EPHEMERAL });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
 
   async tags(interaction, { journal }) {
@@ -155,20 +174,20 @@ const handlers = {
       ? tags.map(({ tag, count }) => `\`#${tag}\` · ${count}`).join('\n')
       : 'No tags yet. Add one to any entry, like `/jot text: long walk #health`.';
     const embed = new EmbedBuilder().setColor(COLOR).setTitle('Your tags').setDescription(description);
-    return interaction.reply({ embeds: [embed], flags: EPHEMERAL });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
 
   async stats(interaction, { journal }) {
     const { userId, today } = who(interaction, journal);
     const s = journal.stats(userId, today);
-    if (!s.entries) return reply(interaction, 'No entries yet. Start with `/jot`.');
+    if (!s.entries || !s.firstDay) return reply(interaction, 'No entries yet. Start with `/jot`.');
 
     const embed = new EmbedBuilder()
       .setColor(COLOR)
       .setTitle('Your journal')
       .addFields(
-        { name: 'Current streak', value: `${s.current} day${s.current === 1 ? '' : 's'}${s.current ? ' 🔥' : ''}`, inline: true },
-        { name: 'Longest streak', value: `${s.longest} day${s.longest === 1 ? '' : 's'}`, inline: true },
+        { name: 'Current streak', value: `${plural(s.current, 'day')}${s.current ? ' 🔥' : ''}`, inline: true },
+        { name: 'Longest streak', value: plural(s.longest, 'day'), inline: true },
         { name: 'Written today', value: journal.hasEntryOn(userId, today) ? 'Yes ✅' : 'Not yet', inline: true },
         { name: 'Entries', value: String(s.entries), inline: true },
         { name: 'Days written', value: String(s.days), inline: true },
@@ -176,12 +195,12 @@ const handlers = {
       )
       .setFooter({ text: `Since ${formatDay(s.firstDay)}` });
     if (s.moods.length) {
-      embed.addFields({ name: 'Moods, last 30 days', value: s.moods.map((m) => `${MOODS[m.mood] ?? m.mood} ${m.count}`).join('  ') });
+      embed.addFields({ name: 'Moods, last 30 days', value: s.moods.map((m) => `${moodEmoji(m.mood)} ${m.count}`).join('  ') });
     }
     if (s.topTags.length) {
       embed.addFields({ name: 'Top tags', value: s.topTags.map((t) => `#${t.tag} (${t.count})`).join(', ') });
     }
-    return interaction.reply({ embeds: [embed], flags: EPHEMERAL });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
 
   async recap(interaction, { journal }) {
@@ -192,23 +211,22 @@ const handlers = {
     if (weekly !== null) {
       journal.setWeeklyRecap(userId, weekly);
       content = weekly
-        ? `📬 I'll DM you a recap every Sunday at ${user.remind_at ?? '20:00'} (your time).`
+        ? `📬 I'll DM you a recap every Sunday at ${user.remind_at ?? DEFAULT_RECAP_TIME} (your time).`
         : '📭 Weekly recap DMs are off.';
     }
-    return interaction.reply({ content, embeds: [recapEmbed(journal, userId, today, period)], flags: EPHEMERAL });
+    return interaction.reply({ content, embeds: [recapEmbed(journal, userId, today, period)], flags: MessageFlags.Ephemeral });
   },
 
   async onthisday(interaction, { journal }) {
     const { userId, today, timeZone } = who(interaction, journal);
-    const entries = journal.onThisDay(userId, today);
     const embed = entriesEmbed({
       title: `On this day · ${formatDay(today).replace(/^\w+, /, '').replace(/ \d{4}$/, '')}`,
-      entries,
+      entries: journal.onThisDay(userId, today),
       timeZone,
       showDay: true,
       empty: 'Nothing from this date in earlier years. Try `/random` instead.',
     });
-    return interaction.reply({ embeds: [embed], flags: EPHEMERAL });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
 
   async edit(interaction, { journal }) {
@@ -227,15 +245,15 @@ const handlers = {
     const entry = journal.getEntry(userId, id);
     if (!entry) return reply(interaction, `You have no entry #${id}.`);
 
-    const row = new ActionRowBuilder().addComponents(
+    const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId(`delete:yes:${id}`).setLabel('Delete').setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId(`delete:no:${id}`).setLabel('Keep it').setStyle(ButtonStyle.Secondary),
     );
     const preview = formatEntry(entry, timeZone, { showDay: true });
     return interaction.reply({
       content: `Delete this entry? This can't be undone.\n\n${preview.slice(0, 1800)}`,
-      components: [row],
-      flags: EPHEMERAL,
+      components: [buttons],
+      flags: MessageFlags.Ephemeral,
     });
   },
 
@@ -243,26 +261,26 @@ const handlers = {
     const { userId, timeZone, today } = who(interaction, journal);
     const entries = journal.allEntries(userId);
     if (!entries.length) return reply(interaction, 'Nothing to export yet.');
-    const file = new AttachmentBuilder(Buffer.from(toMarkdown(entries, timeZone), 'utf8'), {
-      name: `journal-${today}.md`,
-    });
-    return interaction.reply({
-      content: `Here are all ${entries.length} entries.`,
-      files: [file],
-      flags: EPHEMERAL,
-    });
+    const file = new AttachmentBuilder(Buffer.from(toMarkdown(entries, timeZone), 'utf8'), { name: `journal-${today}.md` });
+    return interaction.reply({ content: `Here are all ${entries.length} entries.`, files: [file], flags: MessageFlags.Ephemeral });
   },
 
   async timezone(interaction, { journal }) {
     const { userId, timeZone } = who(interaction, journal);
     const zone = interaction.options.getString('zone')?.trim();
     if (!zone) {
-      return reply(interaction, `Your timezone is **${timeZone}** (it's ${localTime(new Date(), timeZone)} there). Change it with \`/timezone zone:\`.`);
+      return reply(
+        interaction,
+        `Your timezone is **${timeZone}** (it's ${localTime(new Date(), timeZone)} there). Change it with \`/timezone zone:\`.`,
+      );
     }
     const match = allTimeZones().find((z) => z.toLowerCase() === zone.toLowerCase()) ?? zone;
     if (!isValidTimeZone(match)) return reply(interaction, `"${zone}" isn't a timezone I know. Pick one from the list as you type.`);
     journal.setTimeZone(userId, match);
-    return reply(interaction, `🕰️ Timezone set to **${match}**. It's ${localTime(new Date(), match)} there now. New entries are filed under your local day.`);
+    return reply(
+      interaction,
+      `🕰️ Timezone set to **${match}**. It's ${localTime(new Date(), match)} there now. New entries are filed under your local day.`,
+    );
   },
 
   async reminder(interaction, { journal }) {
@@ -316,11 +334,11 @@ const handlers = {
           'Replies are only visible to you.',
         ].join('\n'),
       );
-    return interaction.reply({ embeds: [embed], flags: EPHEMERAL });
+    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
   },
 };
 
-const autocompleters = {
+const autocompleters: Record<string, AutocompleteHandler> = {
   async search(interaction, { journal }) {
     const typed = normalizeTag(interaction.options.getFocused());
     const tags = journal.tags(interaction.user.id, 200).filter(({ tag }) => tag.includes(typed));
@@ -334,13 +352,13 @@ const autocompleters = {
   },
 };
 
-export async function handleCommand(interaction, ctx) {
+export async function handleCommand(interaction: ChatInputCommandInteraction, ctx: Context): Promise<unknown> {
   const handler = handlers[interaction.commandName];
   if (!handler) return reply(interaction, 'Unknown command. Try `/help`.');
   return handler(interaction, ctx);
 }
 
-export async function handleAutocomplete(interaction, ctx) {
+export async function handleAutocomplete(interaction: AutocompleteInteraction, ctx: Context): Promise<unknown> {
   const handler = autocompleters[interaction.commandName];
   return handler ? handler(interaction, ctx) : interaction.respond([]);
 }

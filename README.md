@@ -45,7 +45,7 @@ Optionally, set `JOURNAL_CHANNEL_ID` and everything posted in that channel is sa
 
 ## Setup
 
-You need **Node.js 22.13 or newer**. Storage is Node's built-in SQLite, so there's nothing native to compile.
+You need **Node.js 22.18 or newer**, which can run TypeScript directly. Storage is Node's built-in SQLite, so there's nothing native to compile.
 
 ### 1. Create the Discord app
 
@@ -99,26 +99,33 @@ The bot needs a process that stays running: a small VPS, a Raspberry Pi, Railway
 
 ## Development
 
+The bot is written in TypeScript. Node runs the `.ts` files directly by stripping the types, so there's no build step: `npm start` runs `src/index.ts` as-is. TypeScript (`tsc`) is only used to check the types.
+
 ```sh
-npm run dev   # restarts on file changes
-npm test      # node:test, no Discord connection needed
+npm run dev        # restarts on file changes
+npm run typecheck  # tsc, no output files
+npm test           # node:test, no Discord connection needed
+npm run check      # both
 ```
+
+Because Node strips types instead of compiling them, the code sticks to TypeScript syntax that can simply be erased (`erasableSyntaxOnly` in `tsconfig.json`). That means no `enum`, `namespace` or constructor parameter properties. Use `as const` objects and ordinary fields instead. Imports between files use the `.ts` extension, and type-only imports use `import type`.
 
 ```
 src/
-  index.js      Discord client: events, DM capture, access control
-  commands.js   slash command definitions and handlers
-  components.js buttons and pop-ups (undo, day navigation, prompts, /write)
-  journal.js    SQLite storage, tags, search, streaks, stats, schema upgrades
-  recap.js      weekly and monthly summaries
-  prompts.js    writing prompts
-  reminders.js  the once-a-minute check for reminders and Sunday recaps
-  format.js     embeds and Markdown export
-  time.js       timezone-aware days and date/time parsing
-  config.js     reads .env
-  userContext.js  who is asking and what "today" is for them
+  index.ts        Discord client: events, DM capture, access control
+  commands.ts     slash command definitions and handlers
+  components.ts   buttons and pop-ups (undo, day navigation, prompts, /write)
+  journal.ts      SQLite storage, tags, search, streaks, stats, schema upgrades
+  recap.ts        weekly and monthly summaries
+  prompts.ts      writing prompts
+  reminders.ts    the once-a-minute check for reminders and Sunday recaps
+  format.ts       embeds, moods and Markdown export
+  time.ts         timezone-aware days and date/time parsing
+  config.ts       reads .env
+  userContext.ts  who is asking and what "today" is for them
+  types.ts        shared types: Entry, UserSettings, Config, ...
 scripts/
-  deploy-commands.js
+  deploy-commands.ts
 test/
 ```
 
