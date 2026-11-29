@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { formatDay, isValidDay, isValidTimeZone, localDay, localTime, parseClock, parseDayInput, shiftDay } from '../src/time.js';
+import { formatDay, isValidDay, isValidTimeZone, localDay, localTime, parseClock, parseDayInput, shiftDay } from '../src/time.ts';
 
 test('localDay and localTime follow the timezone, not the server clock', () => {
   const instant = new Date('2026-11-29T20:00:00Z');

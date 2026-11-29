@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { Journal, computeStreaks, extractTags } from '../src/journal.js';
-import { dueReminders } from '../src/reminders.js';
-import { toMarkdown } from '../src/format.js';
+import { Journal, type NewEntry, computeStreaks, extractTags } from '../src/journal.ts';
+import { dueReminders } from '../src/reminders.ts';
+import { toMarkdown } from '../src/format.ts';
 
-let journal;
+let journal: Journal;
 beforeEach(() => {
   journal = new Journal(':memory:', { defaultTimeZone: 'UTC' });
 });
 
-const plain = (value) => JSON.parse(JSON.stringify(value));
-const add = (content, day, extra = {}) => journal.addEntry({ userId: 'me', content, day, ...extra });
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+const add = (content: string, day: string, extra: Partial<NewEntry> = {}) => journal.addEntry({ userId: 'me', content, day, ...extra });
 
 test('extractTags finds hashtags but skips numbers, URLs and channel mentions', () => {
   assert.deepEqual(extractTags('#Work went well, #health too. #work again'), ['work', 'health']);
@@ -38,7 +38,7 @@ test('add, read, edit and delete entries', () => {
   assert.ok(journal.hasEntryOn('me', '2026-11-29'));
 
   const edited = journal.editEntry('me', entry.id, 'rewritten #changed');
-  assert.ok(edited.edited_at);
+  assert.ok(edited?.edited_at);
   assert.deepEqual(plain(journal.tags('me')), [{ tag: 'changed', count: 1 }]);
 
   assert.equal(journal.editEntry('someone-else', entry.id, 'nope'), null);

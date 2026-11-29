@@ -1,6 +1,6 @@
 // Writing prompts for days when a blank page is too blank. Each must fit in 100 characters
 // (it's shown as a text-box placeholder in Discord).
-export const PROMPTS = [
+export const PROMPTS: readonly string[] = [
   'What was the best part of today?',
   'What drained your energy today, and what gave it back?',
   'What is one thing you would do differently if you had today again?',
@@ -43,9 +43,19 @@ export const PROMPTS = [
   'What is a small thing that went right today?',
 ];
 
+export interface Prompt {
+  index: number;
+  text: string;
+}
+
+export function promptAt(index: number): Prompt | null {
+  const text = Number.isInteger(index) ? PROMPTS[index] : undefined;
+  return text === undefined ? null : { index, text };
+}
+
 /** A random prompt, avoiding `exceptIndex` so "Another" always changes it. */
-export function randomPrompt(exceptIndex = -1, random = Math.random) {
+export function randomPrompt(exceptIndex = -1, random: () => number = Math.random): Prompt {
   let index = Math.floor(random() * PROMPTS.length);
   if (index === exceptIndex) index = (index + 1) % PROMPTS.length;
-  return { index, text: PROMPTS[index] };
+  return promptAt(index)!;
 }
